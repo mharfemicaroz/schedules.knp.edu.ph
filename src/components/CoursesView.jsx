@@ -1,4 +1,6 @@
 import React from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { updateCourseLoadingRoute } from '../utils/courseLoadingRoute';
 import { Fade,
   Box, HStack, VStack, Heading, Text, Input, Select, Button, Badge,
   useColorModeValue, Divider, Checkbox, useToast, Skeleton,
@@ -172,8 +174,14 @@ export default function CoursesView({ settingsLoadOverride = null, viewOnly = fa
   const existing = useSelector(selectAllCourses);
   const { data: facultyOptions } = useFaculties();
 
-  const [program, setProgram] = React.useState('');
-  const [year, setYear] = React.useState('');
+  const [routeParams, setRouteParams] = useSearchParams();
+  const program = routeParams.get('courseProgram') || '';
+  const year = routeParams.get('courseYear') || '';
+  const routeCourseId = routeParams.get('courseId');
+  const routeCourseKey = routeParams.get('courseKey');
+  const updateRoute = React.useCallback((changes) => {
+    setRouteParams(current => updateCourseLoadingRoute(current, changes));
+  }, [setRouteParams]);
   const [query, setQuery] = React.useState('');
   const [selectedCourse, setSelectedCourse] = React.useState(null);
   const [loading, setLoading] = React.useState(false);
@@ -904,9 +912,24 @@ export default function CoursesView({ settingsLoadOverride = null, viewOnly = fa
     }
   }, [reloadSchedulesForLoad]);
   const handleSelectCourse = React.useCallback((course) => {
-    setSelectedCourse(course || null);
-    void reloadMapping();
-  }, [reloadMapping]);
+    updateRoute({
+      courseId: course?.id,
+      // Courses are grouped by code/title across prospectus records.
+      courseKey: course ? `${normCode(course.courseName || course.course_name || course.code)}|${norm(course.courseTitle || course.course_title || course.title)}` : null,
+    });
+  }, [updateRoute]);
+  React.useEffect(() => {
+    if (!isAdmin && allowedDepts === null) return;
+    const course = courseOptions.find(item => routeCourseKey
+      ? `${normCode(item.courseName || item.course_name || item.code)}|${norm(item.courseTitle || item.course_title || item.title)}` === routeCourseKey
+      : routeCourseId && String(item.id) === routeCourseId);
+    if (course && course !== selectedCourse) {
+      setSelectedCourse(course);
+      if (!selectedCourse || String(course.id) !== String(selectedCourse.id)) void reloadMapping();
+    } else if (!course && selectedCourse) {
+      setSelectedCourse(null);
+    }
+  }, [routeCourseId, routeCourseKey, courseOptions, selectedCourse, reloadMapping, isAdmin, allowedDepts]);
 
   const openResolve = (i) => {
     if (!canDeleteSchedules) return;
@@ -1097,10 +1120,10 @@ export default function CoursesView({ settingsLoadOverride = null, viewOnly = fa
       <Box w={{ base: '100%', lg: '320px' }} borderWidth="1px" borderColor={border} rounded="lg" p={3} bg={bg}>
         <VStack align="stretch" spacing={3}>
           <Heading size="sm">Courses</Heading>
-          <Select placeholder="Select program" value={program} onChange={(e)=>{ setProgram(e.target.value); setSelectedCourse(null); }}>
+          <Select placeholder="Select program" value={program} onChange={(e)=>updateRoute({ courseProgram: e.target.value, courseId: null, courseKey: null })}>
             {programOptions.map(p => <option key={p} value={p}>{p}</option>)}
           </Select>
-          <Select placeholder="Select year" value={year} onChange={(e)=>{ setYear(e.target.value); setSelectedCourse(null); }}>
+          <Select placeholder="Select year" value={year} onChange={(e)=>updateRoute({ courseYear: e.target.value, courseId: null, courseKey: null })}>
             {yearOptions.map(y => <option key={y.value} value={y.value}>{y.label}</option>)}
           </Select>
           <HStack>

@@ -1,6 +1,8 @@
 import { computeFacultyOverload, computeTeachingOverload } from '../utils/teachingOverload';
 // full component file - drop in place of your previous CourseLoading component
 import React from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { courseLoadingTab, updateCourseLoadingRoute } from '../utils/courseLoadingRoute';
 import FacultyLoadDetails from '../components/FacultyLoadDetails';
 import {
   Box, HStack, VStack, Stack, Heading, Text, Input, IconButton, Button, Select, Divider,
@@ -1505,17 +1507,16 @@ export default function CourseLoading() {
     if (isAdmin) list.push('facultySummary');
     return list;
   }, [registrarViewOnly, isAdmin]);
-  const [viewMode, setViewMode] = React.useState('blocks'); // 'blocks' | 'faculty' | 'courses' | 'summary' | 'facultySummary'
-  React.useEffect(() => {
-    if (!allowedViews.includes(viewMode)) {
-      setViewMode(allowedViews[0] || 'blocks');
-    }
-  }, [allowedViews, viewMode]);
+  const [routeParams, setRouteParams] = useSearchParams();
+  const viewMode = courseLoadingTab(routeParams, allowedViews);
+  const updateRoute = React.useCallback((changes) => {
+    setRouteParams(current => updateCourseLoadingRoute(current, changes));
+  }, [setRouteParams]);
   const [selectedBlock, setSelectedBlock] = React.useState(null);
   const [selectedProgram, setSelectedProgram] = React.useState('');
-  const [blockFilterProgram, setBlockFilterProgram] = React.useState('');
-  const [blockFilterYear, setBlockFilterYear] = React.useState('');
-  const [blockFilterQuery, setBlockFilterQuery] = React.useState('');
+  const [blockFilterProgram, setBlockFilterProgram] = React.useState(() => routeParams.get('blockProgram') || '');
+  const [blockFilterYear, setBlockFilterYear] = React.useState(() => routeParams.get('blockYear') || '');
+  const [blockFilterQuery, setBlockFilterQuery] = React.useState(() => routeParams.get('blockSearch') || '');
   const [progBlocksLimit, setProgBlocksLimit] = React.useState(6);
   const progSentinelRef = React.useRef(null);
   const blockSkelWrapRef = React.useRef(null);
@@ -1527,6 +1528,8 @@ export default function CourseLoading() {
   const [loadingYear, setLoadingYear] = React.useState(false);
   const progYearSentinelRef = React.useRef(null);
   const [selectedFaculty, setSelectedFaculty] = React.useState(null);
+  const blockRequestVersion = React.useRef(0);
+  const facultyRequestVersion = React.useRef(0);
   const [loading, setLoading] = React.useState(false);
   const [facLoading, setFacLoading] = React.useState(false);
   const [facOptions, setFacOptions] = React.useState([]);
@@ -3038,6 +3041,7 @@ export default function CourseLoading() {
   };
 
   const onSelectBlock = async (b) => {
+    const requestVersion = ++blockRequestVersion.current;
     // Clear program view state and existing rows immediately for a snappy switch
     try { setSelectedProgram(''); } catch {}
     setRows([]);
@@ -3079,6 +3083,7 @@ export default function CourseLoading() {
         fresh = Array.isArray(resp?.data) ? resp.data : (Array.isArray(resp) ? resp : []);
       } catch {}
       // Keep a local cache of fresh schedules so re-marking uses the same source
+      if (requestVersion !== blockRequestVersion.current) return;
       setFreshCache(Array.isArray(fresh) ? fresh : []);
       const exRowsBase = fresh.length ? fresh : (scopedCourses || []);
       const exRows = exRowsBase.filter(c => !excludeDeletedIdsRef.current.has(c.id));
@@ -3133,7 +3138,7 @@ const prefill = hit ? {
       }, []);
       setRows(mapped);
     } finally {
-      setLoading(false);
+      if (requestVersion === blockRequestVersion.current) setLoading(false);
     }
   };
 
@@ -3530,9 +3535,9 @@ const prefill = hit ? {
   };
 
   // --- Faculty view helpers ---
-  const [facDeptFilter, setFacDeptFilter] = React.useState('');
-  const [facEmpFilter, setFacEmpFilter] = React.useState('');
-  const [facQ, setFacQ] = React.useState('');
+  const [facDeptFilter, setFacDeptFilter] = React.useState(() => routeParams.get('facultyDepartment') || '');
+  const [facEmpFilter, setFacEmpFilter] = React.useState(() => routeParams.get('facultyEmployment') || '');
+  const [facQ, setFacQ] = React.useState(() => routeParams.get('facultySearch') || '');
   const [facSort, setFacSort] = React.useState('name'); // name|dept|employment|units
   const [facSortDir, setFacSortDir] = React.useState('asc'); // asc|desc
   const filteredFaculty = React.useMemo(() => {
@@ -3762,6 +3767,7 @@ const prefill = hit ? {
   }, [facSavingIds]);
   const facCheckTimers = React.useRef(new Map());
   const fetchFacultySchedules = async (fac) => {
+    const requestVersion = ++facultyRequestVersion.current;
     if (!fac) return setFacultySchedules({ items: [], loading: false });
     setFacultySchedules(prev => ({ ...prev, loading: true }));
     try {
@@ -3833,6 +3839,7 @@ const prefill = hit ? {
 
       const sorted = sortFacultyScheduleItems(list).map((item) => decorateProspectusActivity(item, true));
 
+      if (requestVersion !== facultyRequestVersion.current) return;
       setFacultySchedules({ items: sorted, loading: false });
       setFacSelected(new Set());
       // Seed edit state for quick inline changes
@@ -3854,7 +3861,7 @@ const prefill = hit ? {
         return init;
       });
   } catch {
-      setFacultySchedules({ items: [], loading: false });
+      if (requestVersion === facultyRequestVersion.current) setFacultySchedules({ items: [], loading: false });
     }
   };
 
@@ -3907,6 +3914,7 @@ const prefill = hit ? {
   }, [selectedBlock, filteredVisibleBlocks]);
 
   const handleBlockProgramFilterChange = React.useCallback((program) => {
+    updateRoute({ blockId: null, blockProgram: program, blockYear: null, blockSearch: blockFilterQuery });
     setSelectedBlock(null);
     setSelectedProgram('');
     setRows([]);
@@ -3914,15 +3922,16 @@ const prefill = hit ? {
     setBlockFilterProgram(program || '');
     setBlockFilterYear('');
     void refreshBlockListings();
-  }, [refreshBlockListings]);
+  }, [refreshBlockListings, updateRoute, blockFilterQuery]);
   const handleBlockYearFilterChange = React.useCallback((yearlevel) => {
+    updateRoute({ blockId: null, blockProgram: blockFilterProgram, blockYear: yearlevel, blockSearch: blockFilterQuery });
     setSelectedBlock(null);
     setSelectedProgram('');
     setRows([]);
     setFreshCache([]);
     setBlockFilterYear(yearlevel || '');
     void refreshBlockListings();
-  }, [refreshBlockListings]);
+  }, [refreshBlockListings, updateRoute, blockFilterProgram, blockFilterQuery]);
 
   const updateFacEdit = (id, patch) => {
     const item = (facultySchedules.items || []).find((x) => String(x.id) === String(id));
@@ -5906,6 +5915,9 @@ const prefill = hit ? {
 
   // Seamless tab switching: clear transient schedule state before switching views
   const clearTransientState = React.useCallback(() => {
+    blockRequestVersion.current += 1;
+    facultyRequestVersion.current += 1;
+    setLoading(false);
     // Common schedule state
     setRows([]);
     setFreshCache([]);
@@ -5944,8 +5956,50 @@ const prefill = hit ? {
     if (!allowedViews.includes(next)) return;
     try { clearTransientState(); } catch {}
     setAutoArrange(false);
-    setViewMode(next);
-  }, [allowedViews, clearTransientState]);
+    updateRoute({ tab: next });
+  }, [allowedViews, clearTransientState, updateRoute]);
+
+  // Resolve URL identifiers only through the existing visible lists. Keep the
+  // loaders current without restarting requests on every component render.
+  const routeLoaders = React.useRef();
+  routeLoaders.current = { onSelectBlock, fetchFacultySchedules, clearTransientState };
+  const previousRouteTab = React.useRef(viewMode);
+  const routeBlockId = routeParams.get('blockId');
+  const routeFacultyId = routeParams.get('facultyId');
+  const routeFilterKey = routeParams.toString();
+  React.useEffect(() => {
+    const params = new URLSearchParams(routeFilterKey);
+    setBlockFilterProgram(params.get('blockProgram') || '');
+    setBlockFilterYear(params.get('blockYear') || '');
+    setBlockFilterQuery(params.get('blockSearch') || '');
+    setFacDeptFilter(params.get('facultyDepartment') || '');
+    setFacEmpFilter(params.get('facultyEmployment') || '');
+    setFacQ(params.get('facultySearch') || '');
+  }, [routeFilterKey]);
+  React.useEffect(() => {
+    const changedTab = previousRouteTab.current !== viewMode;
+    previousRouteTab.current = viewMode;
+    if (changedTab) routeLoaders.current.clearTransientState();
+    if (viewMode === 'blocks') {
+      const block = filteredVisibleBlocks.find(item => String(item.id) === routeBlockId);
+      if (block && (changedTab || String(selectedBlock?.id) !== routeBlockId)) {
+        void routeLoaders.current.onSelectBlock(block);
+      } else if (!block && selectedBlock) {
+        blockRequestVersion.current += 1;
+        setSelectedBlock(null); setRows([]); setFreshCache([]); setLoading(false);
+      }
+    }
+    if (viewMode === 'faculty') {
+      const faculty = filteredFaculty.find(item => String(item.id) === routeFacultyId);
+      if (faculty && (changedTab || String(selectedFaculty?.id) !== routeFacultyId)) {
+        setSelectedFaculty(faculty);
+        void routeLoaders.current.fetchFacultySchedules(faculty);
+      } else if (!faculty && selectedFaculty) {
+        facultyRequestVersion.current += 1;
+        setSelectedFaculty(null); setFacultySchedules({ items: [], loading: false });
+      }
+    }
+  }, [viewMode, routeBlockId, routeFacultyId, filteredVisibleBlocks, filteredFaculty, selectedBlock?.id, selectedFaculty?.id]);
   const viewOnlyGridTemplate = '3fr 1fr 1fr 1.2fr 1fr 1.5fr 1fr';
   React.useEffect(() => {
     if (registrarViewOnly && termViewMode !== 'regular') {
@@ -7181,7 +7235,7 @@ const prefill = hit ? {
                   items={filteredVisibleBlocks}
                   optionItems={visibleBlocks}
                   selectedId={selectedBlock?.id}
-                  onSelect={onSelectBlock}
+                  onSelect={block => updateRoute({ tab: 'blocks', blockId: block.id, blockProgram: blockFilterProgram, blockYear: blockFilterYear, blockSearch: blockFilterQuery })}
                   programFilter={blockFilterProgram}
                   yearFilter={blockFilterYear}
                   searchFilter={blockFilterQuery}
@@ -7287,7 +7341,7 @@ const prefill = hit ? {
                       borderColor={isSel ? 'blue.300' : border}
                       bg={isSel ? 'blue.50' : undefined}
                       cursor="pointer"
-                      onClick={()=>{ setSelectedFaculty(f); fetchFacultySchedules(f); }}
+                      onClick={()=>updateRoute({ tab: 'faculty', facultyId: f.id, facultyDepartment: facDeptFilter, facultyEmployment: facEmpFilter, facultySearch: facQ })}
                         _hover={{ borderColor: 'blue.400' }}
                       >
                         <Text fontWeight="600" noOfLines={1}>{f.name || f.faculty || '–'}</Text>
