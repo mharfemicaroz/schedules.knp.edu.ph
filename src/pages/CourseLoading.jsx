@@ -2929,7 +2929,8 @@ export default function CourseLoading() {
     }, 0);
   }, [scopedCourses]);
 
-  // Bulk fetch instructor stats for unit badges (per SY/Sem)
+  // Refresh all badges after schedule mutations/reloads, including both
+  // faculty members affected by reassignment or linked suggestions.
   React.useEffect(() => {
     let alive = true;
     (async () => {
@@ -2965,7 +2966,7 @@ export default function CourseLoading() {
       }
     })();
     return () => { alive = false; };
-  }, [settingsLoad?.school_year, settingsLoad?.semester]);
+  }, [settingsLoad?.school_year, settingsLoad?.semester, scopedCourses]);
 
   const unitsForFaculty = React.useCallback((fac) => {
     const key = String(fac?.id ?? '');
@@ -3768,6 +3769,7 @@ const prefill = hit ? {
       const sem = settingsLoad.semester || '';
 
       let list = [];
+      let fetched = false;
       // Fresh API fetch by facultyId if available
       if (fac.id != null) {
         try {
@@ -3776,11 +3778,11 @@ const prefill = hit ? {
           if (sem) url += `&semester=${encodeURIComponent(sem)}`;
           const res = await api.request(url);
           const items = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : (res?.items || []));
-          if (Array.isArray(items) && items.length) list = items;
+          if (Array.isArray(items)) { list = items; fetched = true; }
         } catch {}
       }
       // If still empty, fresh API by instructor name
-      if (!list.length) {
+      if (!fetched) {
         const name = fac.faculty || fac.name || fac.instructor || fac.full_name || '';
         if (name) {
           try {
@@ -3789,12 +3791,12 @@ const prefill = hit ? {
             if (sem) url += `&semester=${encodeURIComponent(sem)}`;
             const res = await api.request(url);
             const items = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : (res?.items || []));
-            if (Array.isArray(items) && items.length) list = items;
+            if (Array.isArray(items)) { list = items; fetched = true; }
           } catch {}
         }
       }
       // If still empty, try Redux data.faculties (same as FacultyDetail)
-      if (!list.length) {
+      if (!fetched && !list.length) {
         try {
           const normName = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
           const ref = fac?.id != null
@@ -3804,7 +3806,7 @@ const prefill = hit ? {
         } catch {}
       }
       // Last resort: derive from selectAllCourses by id or normalized name
-      if (!list.length) {
+      if (!fetched && !list.length) {
         const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
         const matchesId = fac?.id != null ? (allCourses || []).filter(s => String(s.facultyId ?? s.faculty_id ?? '') === String(fac.id)) : [];
         let filtered = matchesId;
