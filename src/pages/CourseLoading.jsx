@@ -1231,9 +1231,10 @@ export default function CourseLoading() {
       incByFaculty.set(key, (incByFaculty.get(key) || 0) + inc);
     }
     for (const [key, addUnits] of incByFaculty.entries()) {
+      let name = key.startsWith('nm:') ? key.slice(3) : 'faculty';
       try {
         const meta = key.startsWith('id:') ? findFacultyById(key.slice(3)) : findFacultyByName(key.slice(3));
-        const name = meta?.name || meta?.faculty || '';
+        name = meta?.name || meta?.faculty || name;
         const max = maxUnitsFor(meta);
         const current = await (async () => { try { const sy = settingsLoad?.school_year || ""; const sem = settingsLoad?.semester || ""; const qs = new URLSearchParams(); if (meta?.id != null) { qs.set("facultyId", String(meta.id)); } else { qs.set("instructor", name); } if (sy) qs.set("schoolyear", sy); if (sem) qs.set("semester", sem); const res = await api.request(`/?${qs.toString()}&_ts=${Date.now()}`); const list = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : (res?.items || [])); return (list || []).reduce((s,c)=> s + (Number(c.unit)||0), 0); } catch { return 0; } })();
         const proposed = current + Number(addUnits || 0);
@@ -3814,12 +3815,12 @@ const prefill = hit ? {
       // Last resort: derive from selectAllCourses by id or normalized name
       if (!fetched && !list.length) {
         const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-        const matchesId = fac?.id != null ? (allCourses || []).filter(s => String(s.facultyId ?? s.faculty_id ?? '') === String(fac.id)) : [];
+        const matchesId = fac?.id != null ? (existing || []).filter(s => String(s.facultyId ?? s.faculty_id ?? '') === String(fac.id)) : [];
         let filtered = matchesId;
         if (filtered.length === 0) {
           const target = norm(fac.faculty || fac.name || fac.instructor || fac.full_name);
           if (target) {
-            filtered = (allCourses || []).filter(s => {
+            filtered = (existing || []).filter(s => {
               const n = norm(s.facultyName || s.faculty || s.instructor || s.instructorName || s.full_name);
               return !!n && n === target;
             });
@@ -5949,15 +5950,13 @@ const prefill = hit ? {
     setFacLockOpen(false); setFacLockBusy(false); setFacLockTarget(null);
     setAssignOpen(false); setAssignIndex(null);
     setSchedAssignOpen(false);
-    setDragFromIdx(null); setDragOverIdx(null);
   }, []);
 
   const switchViewMode = React.useCallback((next) => {
     if (!allowedViews.includes(next)) return;
-    try { clearTransientState(); } catch {}
     setAutoArrange(false);
     updateRoute({ tab: next });
-  }, [allowedViews, clearTransientState, updateRoute]);
+  }, [allowedViews, updateRoute]);
 
   // Resolve URL identifiers only through the existing visible lists. Keep the
   // loaders current without restarting requests on every component render.
@@ -6295,12 +6294,6 @@ const prefill = hit ? {
       if (syWant && syVal && syWant !== syVal) return false;
       if (semWant && semVal && semWant !== semVal) return false;
       return true;
-    };
-    const pushBusy = (timeStr) => {
-      if (isBlankTime(timeStr)) return;
-      const rng = getTimeRange(timeStr);
-      if (!rng) return;
-      if (Number.isFinite(rng.start) || Number.isFinite(rng.end) || rng.key) busyRanges.push(rng);
     };
     const rowBlockKey = (r) => normalizeBlockCode(r.blockCode || r.section || selectedBlock.blockCode || selectedBlock.section || '');
     const termKey = (t) => normalizeSem(t || '') || '';
