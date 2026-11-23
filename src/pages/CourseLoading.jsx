@@ -4169,6 +4169,12 @@ const prefill = hit ? {
     }
   };
 
+  const reloadFacultyView = async () => {
+    clearSelectedFacultyOverloadOverride();
+    // Reloading the shared schedules also refreshes every sidebar unit badge.
+    await Promise.all([fetchFacultySchedules(selectedFaculty), reloadSchedulesForLoad()]);
+  };
+
   const facultySuggestionPayload = (base, edit) => ({
     programcode: base.programcode, courseName: base.courseName || base.code,
     courseTitle: base.courseTitle || base.title, unit: base.unit, yearlevel: base.yearlevel,
@@ -7932,11 +7938,8 @@ const prefill = hit ? {
                     leftIcon={<FiRefreshCw />}
                     size="sm"
                     variant="outline"
-                    onClick={() => {
-                      clearSelectedFacultyOverloadOverride();
-                      fetchFacultySchedules(selectedFaculty);
-                    }}
-                    isDisabled={loading}
+                    onClick={reloadFacultyView}
+                    isDisabled={loading || facultySchedules.loading}
                   >
                     Reload
                   </Button>

@@ -8,7 +8,7 @@ const traverse = require('@babel/traverse').default;
 
 const browserGlobals = new Set(['window', 'document', 'localStorage', 'navigator', 'alert', 'confirm',
   'requestAnimationFrame', 'cancelAnimationFrame', 'IntersectionObserver', 'ResizeObserver', 'FileReader']);
-let source, reset, switchTab, restore;
+let source, reset, switchTab, restore, reloadFaculty;
 const bindings = new Set();
 for (const file of ['src/pages/CourseLoading.jsx', 'src/components/CoursesView.jsx']) {
   const text = fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
@@ -24,6 +24,7 @@ for (const file of ['src/pages/CourseLoading.jsx', 'src/components/CoursesView.j
       if (!file.includes('/pages/')) return;
       if (path.node.id.name === 'clearTransientState') reset = path.node.init.arguments[0];
       if (path.node.id.name === 'switchViewMode') switchTab = path.node.init.arguments[0];
+      if (path.node.id.name === 'reloadFacultyView') reloadFaculty = path.node.init;
     },
     CallExpression(path) {
       if (!file.includes('/pages/') || path.node.callee.property?.name !== 'useEffect') return;
@@ -79,4 +80,22 @@ context.viewMode = 'faculty';
 context.routeFacultyId = 'missing';
 context.selectedFaculty = { id: 98 };
 assert.doesNotThrow(restoreSelection);
+// The Reload button must refresh both the detail and the shared data that
+// invalidates sidebar totals, and wait for both requests.
+assert.ok(reloadFaculty);
+const completed = [];
+let finishDetail, finishShared;
+context.clearSelectedFacultyOverloadOverride = () => completed.push('override');
+context.fetchFacultySchedules = () => { completed.push('detail'); return new Promise(resolve => { finishDetail = resolve; }); };
+context.reloadSchedulesForLoad = () => { completed.push('shared'); return new Promise(resolve => { finishShared = resolve; }); };
+let finished = false;
+const reload = callback(reloadFaculty)().then(() => { finished = true; });
+assert.deepEqual(completed, ['override', 'detail', 'shared']);
+finishDetail();
+await Promise.resolve();
+assert.equal(finished, false);
+finishShared();
+await reload;
+assert.equal(finished, true);
 console.log('Course Loading: no undefined identifiers; all 25 tab transitions and missing selections passed');
+console.log('Faculty Reload refreshes detail and shared sidebar data and waits for both');
