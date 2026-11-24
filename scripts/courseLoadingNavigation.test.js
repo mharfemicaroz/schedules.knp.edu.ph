@@ -10,7 +10,7 @@ const browserGlobals = new Set(['window', 'document', 'localStorage', 'navigator
   'requestAnimationFrame', 'cancelAnimationFrame', 'IntersectionObserver', 'ResizeObserver', 'FileReader']);
 let source, reset, switchTab, restore, reloadFaculty;
 const bindings = new Set();
-for (const file of ['src/pages/CourseLoading.jsx', 'src/components/CoursesView.jsx']) {
+for (const file of ['src/pages/CourseLoading.jsx', 'src/components/CoursesView.jsx', 'src/components/FacultyPrintModal.jsx']) {
   const text = fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
   const ast = parse(text, { sourceType: 'module', plugins: ['jsx'] });
   traverse(ast, {

@@ -23,7 +23,7 @@ export function buildTable(headers = [], rows = []) {
   return `<table class="prt-table">${thead}${tbody}</table>`;
 }
 
-export function printContent(
+export function buildPrintPage(
   { title, subtitle = "", bodyHtml = "" },
   opts = {}
 ) {
@@ -36,8 +36,6 @@ export function printContent(
   const hideFooter = opts.hideFooter === true;
   const hidePrinted = opts.hidePrinted === true;
   const hideBodyWrapper = opts.hideBodyWrapper === true;
-  const w = window.open("", "_blank");
-  if (!w) return;
   const styles = `
     @page { size: ${pageSize} ${orientation}; margin: ${margin}; }
     * { box-sizing: border-box; }
@@ -240,10 +238,7 @@ export function printContent(
       </div>
     </div>`;
 
-  const doc = `<!doctype html><html><head><meta charset='utf-8'><title>${escapeHtml(
-    title
-  )}</title><style>${styles}</style></head>
-  <body>
+  const html = `
     ${hideHero ? "" : `<div class='inst-hero'>
       <div class='inst-wrap'>
         <img class='inst-logo' src='/logo.png' alt='Logo' />
@@ -258,12 +253,42 @@ export function printContent(
     ${hideBodyWrapper ? bodyHtml : `<div class='prt-body'>${bodyHtml}</div>`}
     ${footerHtml}
     ${conforme}
-    ${printedBlock}
-    <script>window.onload = () => { window.print(); setTimeout(()=>window.close(), 300); };</script>
-  </body></html>`;
+    ${printedBlock}`;
+  return { styles, html };
+}
+
+export function buildPrintDocument(content, opts = {}) {
+  const pages = opts.pages || [{ content, options: opts }];
+  const rendered = pages.map(page => buildPrintPage(page.content, { ...opts, ...page.options }));
+  const body = opts.pages
+    ? rendered.map(page => `<section class="prt-batch-page"><div class="prt-batch-content">${page.html}</div></section>`).join('')
+    : rendered[0]?.html || '';
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(content.title)}</title>
+    <style>${rendered[0]?.styles || ''}
+    .prt-batch-page { break-after: page; page-break-after: always; break-inside: avoid; }
+    .prt-batch-page:last-child { break-after: auto; page-break-after: auto; }
+    ${opts.fitFacultyPages ? '.prt-batch-content { width: 194mm; }' : ''}
+    </style></head><body>${body}
+    <script>window.onload = () => {
+      ${opts.fitFacultyPages ? `const measure = document.createElement('div');
+      measure.style.height = '280mm'; document.body.appendChild(measure);
+      const available = measure.offsetHeight; measure.remove();
+      document.querySelectorAll('.prt-batch-content').forEach(page => {
+        if (page.offsetHeight > available) page.style.zoom = String(available / page.offsetHeight);
+      });` : ''}
+      window.print(); setTimeout(()=>window.close(), 300);
+    };</script>
+    </body></html>`;
+}
+
+export function printContent(content, opts = {}) {
+  const doc = buildPrintDocument(content, opts);
+  const w = opts.printWindow || window.open("", "_blank");
+  if (!w || w.closed) return false;
   w.document.open();
   w.document.write(doc);
   w.document.close();
+  return true;
 }
 
 function escapeHtml(val) {

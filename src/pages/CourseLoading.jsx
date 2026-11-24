@@ -4,6 +4,7 @@ import React from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { courseLoadingTab, updateCourseLoadingRoute } from '../utils/courseLoadingRoute';
 import FacultyLoadDetails from '../components/FacultyLoadDetails';
+import FacultyPrintModal from '../components/FacultyPrintModal';
 import {
   Box, HStack, VStack, Stack, Heading, Text, Input, IconButton, Button, Select, Divider,
   useColorModeValue, Spinner, Badge, Tag, Wrap, WrapItem, useToast, Checkbox, Switch,
@@ -1615,6 +1616,8 @@ export default function CourseLoading() {
   const [facSuggTargetId, setFacSuggTargetId] = React.useState(null);
   const [saving, setSaving] = React.useState(false);
   const [printingAll, setPrintingAll] = React.useState(false);
+  const [facultyPrintOpen, setFacultyPrintOpen] = React.useState(false);
+  const [facultyPrintFormat, setFacultyPrintFormat] = React.useState('detailed');
   const [printAllModalOpen, setPrintAllModalOpen] = React.useState(false);
   const [printAllPreparing, setPrintAllPreparing] = React.useState(false);
   const [printAllPrepared, setPrintAllPrepared] = React.useState(null);
@@ -2497,12 +2500,9 @@ export default function CourseLoading() {
     });
   };
 
-  const onPrintFaculty = async () => {
-    if (!selectedFaculty) return;
-    const f = selectedFaculty;
+  const buildFacultyPrintPage = async (f, list, format = 'detailed') => {
     const title = `Faculty: ${f.name || f.faculty || ''}`;
     const headers = ['#','Code','Title','Units','Term','Time','Day','Room','Section'];
-    const list = Array.isArray(facultySchedules?.items) ? facultySchedules.items : [];
     const sorted = sortFacultyScheduleItems(list);
     const bodyRows = sorted.map((r,i) => [
       String(i+1),
@@ -2614,22 +2614,6 @@ export default function CourseLoading() {
       <tr><th>Total Credited Units${overloadOverride ? ' (Manual Override)' : ''}</th><td>${esc(String(overloadUnits))}</td><th>Total Credited Hours</th><td>${esc(fmtHours(Number(overloadFirstHours) + Number(overloadSecondHours), 1))}</td></tr>
       <tr><th>Courses</th><td colspan="3">${esc(String(list.length))}</td></tr>
     </tbody></table>`;
-    const semLabelFull = resolveSemesterLabel(settingsLoad?.semester || '', settingsLoad?.semester || '') || 'Current Semester';
-    const semShort = semLabelFull.replace(/semester/i, 'sem').replace(/\s+/g, ' ').trim();
-    const syText = settingsLoad?.school_year || 'TBD';
-    console.log({ acadData});
-    const startOfClasses = resolveStartOfClasses(acadData, settingsLoad?.school_year, settingsLoad?.semester);
-    // const startDateText = startOfClasses
-    //   ? startOfClasses.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })
-    //   : 'TBD';
-    const startDateText = 'July 20, 2026'
-    const tentativeNoteHtml = `
-      <div class="prt-banner">
-        <div class="prt-banner-title">Notice of Teaching Load</div>
-        <p class="prt-banner-text">Classes for ${esc(semShort || 'current sem')}, SY ${esc(syText)} begin on ${esc(startDateText)}.</p>
-        <p class="prt-banner-text">Admit only officially enrolled students; verify COR and class codes.</p>
-        <p class="prt-banner-text">This load is tentative; we'll notify you of any changes.</p>
-      </div>`;
     const introHtml = (() => {
       try {
         const token = encodeShareFacultyName(f.name || f.faculty || '', { schoolyear: settingsLoad?.school_year, semester: settingsLoad?.semester });
@@ -2656,22 +2640,30 @@ export default function CourseLoading() {
         return `${headingHtml}${metaHtml}`;
       }
     })();
-    const bodyHtml = [introHtml, tentativeNoteHtml, buildTable(headers, bodyRows), termSummaryHtmlF, overloadHtml].join('');
+    const bodyHtml = format === 'simple'
+      ? [headingHtml, `<table class="prt-table"><tbody><tr><th>Total Courses</th><td>${esc(String(list.length))}</td><th>Total Load Units</th><td>${esc(String(totalUnits))}</td></tr></tbody></table>`, buildTable(headers, bodyRows)].join('')
+      : [introHtml, buildTable(headers, bodyRows), termSummaryHtmlF, overloadHtml].join('');
     // FacultyDetail-style layout triggers conforme signature block (based on title prefix)
     const rawDept = f.department || f.dept || f.programcode || f.program || '';
     const signatories = await resolvePrintSignatories(rawDept, { scheduleRows: list });
-    printContent(
-      { title, subtitle: '', bodyHtml },
-      {
+    return {
+      content: { title, subtitle: '', bodyHtml },
+      options: {
         pageSize: 'A4',
         orientation: 'portrait',
         compact: true,
+        hidePrinted: format === 'simple',
         preparedBy: signatories.preparedBy,
         preparedRole: signatories.preparedRole,
         notedBy: signatories.notedBy,
         notedRole: signatories.notedRole,
-      }
-    );
+      },
+    };
+  };
+  const onPrintFaculty = async () => {
+    if (!selectedFaculty) return;
+    const page = await buildFacultyPrintPage(selectedFaculty, facultySchedules.items || [], facultyPrintFormat);
+    printContent(page.content, page.options);
   };
 
   // Limit load/overload scoring to current load SY/Sem defaults
@@ -3541,9 +3533,7 @@ const prefill = hit ? {
   const [facQ, setFacQ] = React.useState(() => routeParams.get('facultySearch') || '');
   const [facSort, setFacSort] = React.useState('name'); // name|dept|employment|units
   const [facSortDir, setFacSortDir] = React.useState('asc'); // asc|desc
-  const filteredFaculty = React.useMemo(() => {
-    const norm = (s) => String(s || '').toLowerCase();
-    const q = norm(facQ);
+  const accessibleFaculty = React.useMemo(() => {
     const ALWAYS = new Set(['GENED','KNP PARTTIME','PARTTIME','PE']);
     // Build allowed programcode bases (e.g., BSED-MATH -> BSED, BSBA-FM -> BSBA)
     const allowSet = (!isAdmin && Array.isArray(allowedDepts))
@@ -3571,10 +3561,7 @@ const prefill = hit ? {
     };
     return (facultyAll || []).filter(f => {
       if (!isFacultyActive(f)) return false;
-      const name = norm(f.name || f.faculty || f.instructorName || f.instructor || f.full_name);
       const deptRaw = String(f.department || f.dept || f.department_name || f.departmentName || '').toUpperCase();
-      const dept = deptRaw.toLowerCase();
-      const emp = norm(f.employment);
       // Role-based: non-admins see only assigned programcodes and whitelist
       if (!isAdmin) {
         if (allowSet === null) {
@@ -3585,12 +3572,20 @@ const prefill = hit ? {
           return false;
         }
       }
-      if (facDeptFilter && dept !== norm(facDeptFilter)) return false;
-      if (facEmpFilter && emp !== norm(facEmpFilter)) return false;
-        if (q && !(name.includes(q) || dept.includes(q))) return false;
         return true;
       });
-  }, [facultyAll, facDeptFilter, facEmpFilter, facQ, isAdmin, allowedDepts]);
+  }, [facultyAll, isAdmin, allowedDepts]);
+  const filteredFaculty = React.useMemo(() => {
+    const norm = value => String(value || '').toLowerCase();
+    const q = norm(facQ);
+    return accessibleFaculty.filter(f => {
+      const name = norm(f.name || f.faculty || f.instructorName || f.instructor || f.full_name);
+      const dept = norm(f.department || f.dept || f.department_name || f.departmentName);
+      return (!facDeptFilter || dept === norm(facDeptFilter))
+        && (!facEmpFilter || norm(f.employment) === norm(facEmpFilter))
+        && (!q || name.includes(q) || dept.includes(q));
+    });
+  }, [accessibleFaculty, facDeptFilter, facEmpFilter, facQ]);
   React.useEffect(() => {
     if (!selectedFaculty) return;
     const stillVisible = (filteredFaculty || []).some((faculty) => String(faculty.id) === String(selectedFaculty.id));
@@ -7251,7 +7246,10 @@ const prefill = hit ? {
             <VStack align="stretch" spacing={3} borderWidth="1px" borderColor={border} rounded="xl" p={3} bg={panelBg} minH="calc(100vh - 210px)">
               <HStack justify="space-between" align="center">
                 <Heading size="sm">Faculty</Heading>
-                <Badge colorScheme="gray">{(filteredFaculty||[]).length}</Badge>
+                <HStack>
+                  <Button size="xs" variant="outline" leftIcon={<FiPrinter />} onClick={() => setFacultyPrintOpen(true)} isDisabled={facultyLoading || !accessibleFaculty.length}>Print All</Button>
+                  <Badge colorScheme="gray">{(filteredFaculty||[]).length}</Badge>
+                </HStack>
               </HStack>
               <HStack spacing={2} flexWrap="wrap">
                 <Input size="sm" placeholder="Search faculty" value={facQ} onChange={(e)=>setFacQ(e.target.value)} maxW="200px" />
@@ -7922,6 +7920,10 @@ const prefill = hit ? {
                   )}
                 </HStack>
                 <HStack>
+                  <Select aria-label="Faculty print format" size="sm" maxW="150px" value={facultyPrintFormat} onChange={e => setFacultyPrintFormat(e.target.value)}>
+                    <option value="detailed">Detailed print</option>
+                    <option value="simple">Simple print</option>
+                  </Select>
                   <Button leftIcon={<FiPrinter />} size="sm" variant="outline" onClick={onPrintFaculty} isDisabled={loading || (Array.isArray(facultySchedules.items) ? facultySchedules.items.length === 0 : true)}>Print</Button>
                   {isAdmin && (
                     <Button
@@ -8287,6 +8289,20 @@ const prefill = hit ? {
         schoolyear={settingsLoad?.school_year}
         semester={settingsLoad?.semester}
         attendanceStats={attendanceStatsMap}
+      />
+      <FacultyPrintModal
+        isOpen={facultyPrintOpen}
+        onClose={() => setFacultyPrintOpen(false)}
+        faculties={accessibleFaculty}
+        schoolYear={settingsLoad?.school_year}
+        semester={settingsLoad?.semester}
+        loadSchedules={async () => {
+          const result = await dispatch(loadAllSchedules({ settingsSource: 'load', school_year: settingsLoad?.school_year, semester: settingsLoad?.semester })).unwrap();
+          return Array.isArray(result.raw) ? result.raw : [];
+        }}
+        buildPage={buildFacultyPrintPage}
+        format={facultyPrintFormat}
+        onFormatChange={setFacultyPrintFormat}
       />
       <Modal isOpen={printAllModalOpen} onClose={closePrintAllModal} isCentered size="6xl" scrollBehavior="inside">
         <ModalOverlay />
