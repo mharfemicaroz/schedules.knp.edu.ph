@@ -23,11 +23,12 @@ import { loadProspectusThunk } from '../store/prospectusThunks';
 import { selectAllProspectus } from '../store/prospectusSlice';
 import { selectSettings } from '../store/settingsSlice';
 import { selectAllCourses } from '../store/dataSlice';
-import api from '../services/apiService';
+import baseApi from '../services/apiService';
+import { roomCheckPayload, scheduleApiWithRoomCheck } from '../utils/scheduleRoomCheck';
 import FacultySelect from '../components/FacultySelect';
 import AssignFacultyModal from '../components/AssignFacultyModal';
 import AssignSchedulesModal from '../components/AssignSchedulesModal';
-import { updateScheduleThunk, deleteScheduleThunk, loadAllSchedules } from '../store/dataThunks';
+import { updateScheduleThunk as updateScheduleAction, deleteScheduleThunk, loadAllSchedules } from '../store/dataThunks';
 import { getTimeOptions } from '../utils/timeOptions';
 import { normalizeTimeBlock } from '../utils/timeNormalize';
 import { parseTimeBlockToMinutes, parseF2FDays } from '../utils/conflicts';
@@ -1175,6 +1176,11 @@ const eligibleOptions = React.useMemo(() => {
 }
 
 export default function CourseLoading() {
+  const [checkRoomConflicts, setCheckRoomConflicts] = React.useState(false);
+  const roomPolicy = React.useRef(checkRoomConflicts);
+  roomPolicy.current = checkRoomConflicts;
+  const api = React.useMemo(() => scheduleApiWithRoomCheck(baseApi, () => roomPolicy.current), []);
+  const updateScheduleThunk = args => updateScheduleAction({ ...args, changes: roomCheckPayload(args.changes, roomPolicy.current) });
   const dispatch = useDispatch();
   const toast = useToast();
   
@@ -1561,7 +1567,7 @@ export default function CourseLoading() {
   const [schedAssignOpen, setSchedAssignOpen] = React.useState(false);
   React.useEffect(() => {
     if (accessToken) {
-      try { api.setAuthToken(accessToken); } catch {}
+      try { baseApi.setAuthToken(accessToken); } catch {}
     }
   }, [accessToken]);
   const handleCreateFromAssignModal = React.useCallback(async (payload) => {
@@ -3952,6 +3958,7 @@ const prefill = hit ? {
   };
 
   const checkFacultyConflict = async (id, editOverride, verToken) => {
+    if (checkRoomConflicts !== roomPolicy.current) return;
     const base = facultySchedules.items.find(x => String(x.id) === String(id));
     const e = editOverride || facEdits[id];
     if (!base || !e) return;
@@ -4024,6 +4031,7 @@ const prefill = hit ? {
       setFacEdits(prev => {
         const curr = prev[id];
         if (verToken != null && curr && curr._ver !== verToken) return prev; // stale result
+        if (checkRoomConflicts !== roomPolicy.current) return prev;
         return { ...prev, [id]: { ...curr, _checking: false, _conflict: conflict, _details: details, _loadExceeded: loadExceeded } };
       });
     } catch {
@@ -5646,6 +5654,7 @@ const prefill = hit ? {
   const rowCheckSeqRef = React.useRef(new Map());
 
   const checkRowConflictFresh = async (idx, candRow) => {
+    if (checkRoomConflicts !== roomPolicy.current) return;
     const row = candRow || rows[idx];
     if (!row) return;
     const term = String(row._term || '').trim();
@@ -5745,7 +5754,7 @@ const prefill = hit ? {
         } catch {}
       }
       // Only apply result if this is the latest check for the row
-      const stillLatest = rowCheckSeqRef.current.get(idx) === mySeq;
+      const stillLatest = rowCheckSeqRef.current.get(idx) === mySeq && checkRoomConflicts === roomPolicy.current;
       if (stillLatest) {
         setRows(prev => prev.map((r,i) => i===idx ? { ...r, _status: conflict ? 'Conflict' : (r._existingId ? 'Assigned' : 'Unassigned'), _conflict: conflict, _conflictNote: conflict ? 'Conflicts with an existing schedule for this faculty.' : '', _conflictDetails: details, _checking: false, _loadExceeded: loadExceeded } : r));
       }
@@ -6001,6 +6010,21 @@ const prefill = hit ? {
     }
   }, [viewMode, routeBlockId, routeFacultyId, filteredVisibleBlocks, filteredFaculty, selectedBlock?.id, selectedFaculty?.id]);
   const viewOnlyGridTemplate = '3fr 1fr 1fr 1.2fr 1fr 1.5fr 1fr';
+  const policyRecheck = React.useRef();
+  policyRecheck.current = () => {
+    facCheckTimers.current.forEach(clearTimeout);
+    facCheckTimers.current.clear();
+    setSuggOpen(false); setSuggestions([]); setSuggPage(null);
+    setFacSuggOpen(false); setFacSuggPlans([]); setFacSuggPage(null);
+    if (viewMode === 'blocks') rows.forEach((row, index) => { void checkRowConflictFresh(index, row); });
+    if (viewMode === 'faculty') facultySchedules.items.forEach(row => { void checkFacultyConflict(row.id, facEdits[row.id]); });
+  };
+  const previousRoomPolicy = React.useRef(checkRoomConflicts);
+  React.useEffect(() => {
+    if (previousRoomPolicy.current === checkRoomConflicts) return;
+    previousRoomPolicy.current = checkRoomConflicts;
+    policyRecheck.current();
+  }, [checkRoomConflicts]);
   React.useEffect(() => {
     if (registrarViewOnly && termViewMode !== 'regular') {
       setTermViewMode('regular');
@@ -7119,6 +7143,11 @@ const prefill = hit ? {
             </HStack>
           </HStack>
           <HStack spacing={3} flexWrap="wrap" justify="flex-end">
+            {['blocks', 'faculty', 'courses'].includes(viewMode) && (
+              <Tooltip label="Optional: also check rooms shared on overlapping face-to-face days. Faculty, block and duplicate-course checks always apply.">
+                <HStack><Switch id="check-room-conflicts" isChecked={checkRoomConflicts} onChange={e => setCheckRoomConflicts(e.target.checked)} /><Text as="label" htmlFor="check-room-conflicts" fontSize="sm">Check room conflicts</Text></HStack>
+              </Tooltip>
+            )}
             <Tooltip label={hasLoadOverride ? 'Admin preview context is active for this page only.' : 'Using the saved Schedules Load defaults.'}>
               <Badge colorScheme={readyToLoad ? (hasLoadOverride ? 'purple' : 'green') : 'red'}>
                 SY {settingsLoad.school_year || '—'} / {settingsLoad.semester || '—'}
@@ -7383,7 +7412,7 @@ const prefill = hit ? {
             </VStack>
           )}
           {viewMode === 'courses' && (
-            <CoursesView viewOnly={registrarViewOnly} settingsLoadOverride={settingsLoad} />
+            <CoursesView viewOnly={registrarViewOnly} settingsLoadOverride={settingsLoad} checkRoomConflicts={checkRoomConflicts} />
           )}
           {viewMode === 'summary' && (
             <CourseSummaryView viewOnly={registrarViewOnly} settingsLoadOverride={settingsLoad} />

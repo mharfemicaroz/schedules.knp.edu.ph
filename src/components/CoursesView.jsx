@@ -22,7 +22,8 @@ import AssignFacultyModal from './AssignFacultyModal';
 import ScheduleHistoryModal from './ScheduleHistoryModal';
 import AssignmentRow from './AssignmentRow';
 import useFaculties from '../hooks/useFaculties';
-import api from '../services/apiService';
+import baseApi from '../services/apiService';
+import { scheduleApiWithRoomCheck } from '../utils/scheduleRoomCheck';
 import { buildTable, printContent } from '../utils/printDesign';
 import { parseTimeBlockToMinutes } from '../utils/conflicts';
 
@@ -125,7 +126,10 @@ const hasRealFacultyAssignment = (row) => {
   return facultyId != null && String(facultyId).trim() !== '';
 };
 
-export default function CoursesView({ settingsLoadOverride = null, viewOnly = false }) {
+export default function CoursesView({ settingsLoadOverride = null, viewOnly = false, checkRoomConflicts = false }) {
+  const roomPolicy = React.useRef(checkRoomConflicts);
+  roomPolicy.current = checkRoomConflicts;
+  const api = React.useMemo(() => scheduleApiWithRoomCheck(baseApi, () => roomPolicy.current), []);
   const toast = useToast();
   const dispatch = useDispatch();
   const bg = useColorModeValue('white','gray.800');
@@ -636,6 +640,7 @@ export default function CoursesView({ settingsLoadOverride = null, viewOnly = fa
   }, [settingsLoad?.semester]);
 
   const checkRowConflict = async (i, candRow) => {
+    if (checkRoomConflicts !== roomPolicy.current) return;
     const row = candRow || rows[i];
     if (!row) return;
     const term = String(row._term || '').trim();
@@ -680,6 +685,7 @@ export default function CoursesView({ settingsLoadOverride = null, viewOnly = fa
       }
       const idForCheck = row._existingId || 0;
       const res = await api.checkScheduleConflict(idForCheck, payload);
+      if (checkRoomConflicts !== roomPolicy.current) return;
       const conflict = !!res?.conflict || !inAllowedSession;
       const details = Array.isArray(res?.details) ? res.details.slice() : [];
       if (!inAllowedSession) {
@@ -692,6 +698,17 @@ export default function CoursesView({ settingsLoadOverride = null, viewOnly = fa
     }
   };
 
+  const policyRecheck = React.useRef();
+  policyRecheck.current = () => {
+    setSuggOpen(false); setSuggestions([]); setSuggPage(null);
+    rows.forEach((row, index) => { void checkRowConflict(index, row); });
+  };
+  const previousRoomPolicy = React.useRef(checkRoomConflicts);
+  React.useEffect(() => {
+    if (previousRoomPolicy.current === checkRoomConflicts) return;
+    previousRoomPolicy.current = checkRoomConflicts;
+    policyRecheck.current();
+  }, [checkRoomConflicts]);
   const handleChange = (i, patch) => {
     const merged = { ...rows[i], ...patch };
     setRows(prev => prev.map((r,idx) => idx===i ? merged : r));
