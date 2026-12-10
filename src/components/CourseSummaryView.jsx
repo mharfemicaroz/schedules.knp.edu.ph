@@ -30,6 +30,7 @@ import { selectSettings } from '../store/settingsSlice';
 import { selectBlocks } from '../store/blockSlice';
 import { selectAllCourses } from '../store/dataSlice';
 import apiService from '../services/apiService';
+import { prospectusCourseType } from '../utils/courseType';
 
 const normalizeProgramCode = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9-]/g, '');
 const normalizeProgramKey = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -373,8 +374,8 @@ export default function CourseSummaryView({ viewOnly = false, settingsLoadOverri
     const sy = String(schoolYear || '').trim();
     const semShort = normalizeSemShort(semester || '');
     let out = Array.isArray(existing) ? existing : [];
-    if (sy) out = out.filter((c) => String(c.schoolyear || c.schoolYear || c.school_year || '') === sy);
-    if (semShort) out = out.filter((c) => normalizeSemShort(c.semester || c.term || c.sem || '') === semShort);
+    if (sy) out = out.filter((c) => String(c.schoolyear || c.schoolYear || c.school_year || c.sy || '') === sy);
+    if (semShort) out = out.filter((c) => normalizeSemShort(c.semester || c.sem || c.term || '') === semShort);
     return out;
   }, [existing, schoolYear, semester]);
 
@@ -392,6 +393,7 @@ export default function CourseSummaryView({ viewOnly = false, settingsLoadOverri
         byProgram: [],
         byYearlevel: [],
         byTerm: [],
+        byCourseType: [],
       };
     }
 
@@ -444,6 +446,7 @@ export default function CourseSummaryView({ viewOnly = false, settingsLoadOverri
     const byProgramMap = new Map();
     const byYearMap = new Map();
     const byTermMap = new Map();
+    const byCourseTypeMap = new Map();
     let total = 0;
     let assigned = 0;
     let totalBlocks = 0;
@@ -465,10 +468,15 @@ export default function CourseSummaryView({ viewOnly = false, settingsLoadOverri
 
       courseList.forEach((course) => {
         const matched = !!blockAssigned && (
-          blockAssigned.codes.has(course._codeKey) ||
-          blockAssigned.titles.has(course._titleKey)
+          (course._codeKey && blockAssigned.codes.has(course._codeKey)) ||
+          (course._titleKey && blockAssigned.titles.has(course._titleKey))
         );
         total += 1;
+        const type = prospectusCourseType(course);
+        const typeEntry = byCourseTypeMap.get(type) || { type, count: 0, assigned: 0 };
+        typeEntry.count += 1;
+        if (matched) typeEntry.assigned += 1;
+        byCourseTypeMap.set(type, typeEntry);
         byTermMap.set(course._termKey, (byTermMap.get(course._termKey) || 0) + 1);
         if (matched) {
           assigned += 1;
@@ -527,6 +535,7 @@ export default function CourseSummaryView({ viewOnly = false, settingsLoadOverri
       byProgram: Array.from(byProgramMap.values()).map(finalize).sort((a, b) => b.count - a.count || a.programcode.localeCompare(b.programcode)),
       byYearlevel: Array.from(byYearMap.values()).map(finalize).sort(sortYear),
       byTerm: Array.from(byTermMap.entries()).map(([term, count]) => ({ term, count })),
+      byCourseType: Array.from(byCourseTypeMap.values()).map(finalize).sort((a, b) => a.type.localeCompare(b.type)),
     };
   }, [allProspectus, semester, program, scopedCourses, activeBlocks]);
 
@@ -748,6 +757,30 @@ export default function CourseSummaryView({ viewOnly = false, settingsLoadOverri
         <StatCard label="Unassigned Schedules" value={coverageStats?.unassigned ?? 0} tone="orange" helper="remaining active slots" />
         <StatCard label="Total Blocks" value={coverageStats?.totalBlocks ?? 0} tone="purple" helper="active blocks in this slice" />
       </SimpleGrid>
+
+      <Box borderWidth="1px" borderColor={border} bg={surface} rounded="xl" p={4} boxShadow="sm">
+        <Heading size="sm">Loading Completion by Course Type</Heading>
+        <Text fontSize="sm" color="gray.500" mt={2} mb={4}>
+          Loaded schedules ÷ required schedules for each prospectus course type. Each course required by a block counts once; a saved faculty assignment counts as loaded.
+        </Text>
+        {loadingCoverage ? <SkeletonText noOfLines={4} spacing="4" /> : !coverageStats.byCourseType.length ? (
+          <Text fontSize="sm" color="gray.500">No required schedules for these filters.</Text>
+        ) : <VStack align="stretch" spacing={4}>
+          {coverageStats.byCourseType.map(row => {
+            const percent = row.count ? Math.round(row.assigned / row.count * 1000) / 10 : 0;
+            const tone = ({ GENED: 'blue', PROFED: 'purple', MAJOR: 'teal', IR: 'cyan', MANDATED: 'orange', ELECTIVE: 'pink' })[row.type] || 'gray';
+            return <Box key={row.type}>
+              <HStack justify="space-between" mb={1} flexWrap="wrap">
+                <Badge colorScheme={tone}>{row.type}</Badge>
+                <Text fontSize="sm"><strong>{percent}%</strong> · {row.assigned} / {row.count} loaded · {row.unassigned} remaining</Text>
+              </HStack>
+              <Progress value={percent} colorScheme={tone} bg={mutedProgressBg} rounded="full" size="sm"
+                aria-label={`${row.type} loading completion`} aria-valuetext={`${percent}%: ${row.assigned} of ${row.count} required schedules loaded`} />
+            </Box>;
+          })}
+          <Text fontSize="xs" color="gray.500">Course types come from the prospectus. Missing types appear as Unclassified. School year, semester, and program filters apply.</Text>
+        </VStack>}
+      </Box>
 
       <Grid templateColumns={{ base: '1fr', md: 'repeat(4, minmax(0, 1fr))' }} gap={4} alignItems="stretch">
         <GridItem colSpan={{ base: 1, md: 1 }}>
