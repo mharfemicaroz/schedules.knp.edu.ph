@@ -24,6 +24,7 @@ import AssignmentRow from './AssignmentRow';
 import useFaculties from '../hooks/useFaculties';
 import baseApi from '../services/apiService';
 import { scheduleApiWithRoomCheck } from '../utils/scheduleRoomCheck';
+import { prospectusCourseType } from '../utils/courseType';
 import { buildTable, printContent } from '../utils/printDesign';
 import { parseTimeBlockToMinutes } from '../utils/conflicts';
 
@@ -181,6 +182,7 @@ export default function CoursesView({ settingsLoadOverride = null, viewOnly = fa
   const [routeParams, setRouteParams] = useSearchParams();
   const program = routeParams.get('courseProgram') || '';
   const year = routeParams.get('courseYear') || '';
+  const courseType = routeParams.get('courseType') || '';
   const routeCourseId = routeParams.get('courseId');
   const routeCourseKey = routeParams.get('courseKey');
   const updateRoute = React.useCallback((changes) => {
@@ -294,7 +296,7 @@ export default function CoursesView({ settingsLoadOverride = null, viewOnly = fa
     return keys.some((key) => key && mappedProspectusIndex.byKey.has(key));
   }, [mappedProspectusIndex]);
 
-  const courseOptions = React.useMemo(() => {
+  const eligibleCourseOptions = React.useMemo(() => {
     const wantSem = normalizeSem(settingsLoad?.semester || '');
     let list = (allProspectus || []).filter(p => {
       const progStr = String(p.programcode || p.program || '');
@@ -314,6 +316,13 @@ export default function CoursesView({ settingsLoadOverride = null, viewOnly = fa
         list = list.filter(p => allow.has(String(p.programcode || p.program || '').toUpperCase()));
       }
     } catch {}
+    return list;
+  }, [allProspectus, program, year, query, settingsLoad?.semester, allowedDepts, isAdmin, courseIsActive, hasMappedScheduleForProspectus]);
+  const courseTypeOptions = React.useMemo(() => (
+    Array.from(new Set([...eligibleCourseOptions.map(prospectusCourseType), ...(courseType ? [courseType] : [])])).sort()
+  ), [eligibleCourseOptions, courseType]);
+  const courseOptions = React.useMemo(() => {
+    const list = eligibleCourseOptions.filter(p => !courseType || prospectusCourseType(p) === courseType);
     const keyOf = (p) => `${normCode(p.courseName || p.course_name)}|${norm(p.courseTitle || p.course_title)}`;
     const map = new Map();
     list.forEach(p => {
@@ -337,7 +346,7 @@ export default function CoursesView({ settingsLoadOverride = null, viewOnly = fa
       }));
     });
     return Array.from(map.values()).sort((a,b) => String(a.courseName || '').localeCompare(String(b.courseName || '')));
-  }, [allProspectus, program, year, query, settingsLoad?.semester, allowedDepts, isAdmin, courseIsActive, hasMappedScheduleForProspectus]);
+  }, [eligibleCourseOptions, courseType, courseIsActive, hasMappedScheduleForProspectus]);
 
   const blockMetaList = React.useMemo(() => {
     if (!Array.isArray(visibleBlocks)) return [];
@@ -1142,6 +1151,9 @@ export default function CoursesView({ settingsLoadOverride = null, viewOnly = fa
           </Select>
           <Select placeholder="Select year" value={year} onChange={(e)=>updateRoute({ courseYear: e.target.value, courseId: null, courseKey: null })}>
             {yearOptions.map(y => <option key={y.value} value={y.value}>{y.label}</option>)}
+          </Select>
+          <Select aria-label="Course type" placeholder="All course types" value={courseType} onChange={e => updateRoute({ courseType: e.target.value, courseId: null, courseKey: null })}>
+            {courseTypeOptions.map(type => <option key={type} value={type}>{type}</option>)}
           </Select>
           <HStack>
             <Input placeholder="Search course" value={query} onChange={(e)=>setQuery(e.target.value)} />
