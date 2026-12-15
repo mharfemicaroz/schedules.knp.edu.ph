@@ -704,6 +704,10 @@ class ApiService {
   }
 
   // POST /api/schedules - Create new schedule
+  async lockAllSchedulesBatch(payload) {
+    return this.request('/lock-all', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
   async createSchedule(scheduleData) {
     const payload = { ...(scheduleData || {}) };
     if (payload.facultyId != null) { delete payload.faculty; }

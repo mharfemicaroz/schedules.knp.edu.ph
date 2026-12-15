@@ -5,6 +5,7 @@ import { useSearchParams } from 'react-router-dom';
 import { courseLoadingTab, updateCourseLoadingRoute } from '../utils/courseLoadingRoute';
 import FacultyLoadDetails from '../components/FacultyLoadDetails';
 import FacultyPrintModal from '../components/FacultyPrintModal';
+import LockAllSchedulesModal from '../components/LockAllSchedulesModal';
 import {
   Box, HStack, VStack, Stack, Heading, Text, Input, IconButton, Button, Select, Divider,
   useColorModeValue, Spinner, Badge, Tag, Wrap, WrapItem, useToast, Checkbox, Switch,
@@ -1623,6 +1624,7 @@ export default function CourseLoading() {
   const [saving, setSaving] = React.useState(false);
   const [printingAll, setPrintingAll] = React.useState(false);
   const [facultyPrintOpen, setFacultyPrintOpen] = React.useState(false);
+  const [lockAllOpen, setLockAllOpen] = React.useState(false);
   const [facultyPrintFormat, setFacultyPrintFormat] = React.useState('detailed');
   const [printAllModalOpen, setPrintAllModalOpen] = React.useState(false);
   const [printAllPreparing, setPrintAllPreparing] = React.useState(false);
@@ -1790,6 +1792,16 @@ export default function CourseLoading() {
       semester: settingsLoad?.semester || undefined,
     }));
   }, [dispatch, settingsLoad?.school_year, settingsLoad?.semester]);
+  const refreshAfterLockAll = async () => {
+    const action = await reloadSchedulesForLoad();
+    if (action.error) throw new Error('Could not refresh lock status.');
+    const fresh = Array.isArray(action.payload?.raw) ? action.payload.raw : [];
+    const locks = new Map(fresh.map(row => [String(row.id), ['yes', 'true', '1'].includes(String(row.lock).toLowerCase())]));
+    // Refresh saved rows without discarding unsaved faculty or block drafts.
+    setFacultySchedules(previous => ({ ...previous, items: previous.items.map(item => locks.has(String(item.id))
+      ? { ...item, lock: locks.get(String(item.id)) ? 'yes' : 'no', _locked: locks.get(String(item.id)), is_locked: locks.get(String(item.id)) } : item) }));
+    setRows(previous => previous.map(row => locks.has(String(row._existingId)) ? { ...row, _locked: locks.get(String(row._existingId)) } : row));
+  };
   const loadContextKeyRef = React.useRef('');
   const schoolYearOptions = React.useMemo(() => {
     const y = new Date().getFullYear();
@@ -7143,6 +7155,7 @@ const prefill = hit ? {
             </HStack>
           </HStack>
           <HStack spacing={3} flexWrap="wrap" justify="flex-end">
+            {isAdmin && <Button size="sm" colorScheme="red" variant="outline" leftIcon={<FiLock />} onClick={() => setLockAllOpen(true)} isDisabled={!settingsLoad.school_year || !settingsLoad.semester}>Lock All Schedules</Button>}
             {['blocks', 'faculty', 'courses'].includes(viewMode) && (
               <Tooltip label="Optional: also check rooms shared on overlapping face-to-face days. Faculty, block and duplicate-course checks always apply.">
                 <HStack><Switch id="check-room-conflicts" isChecked={checkRoomConflicts} onChange={e => setCheckRoomConflicts(e.target.checked)} /><Text as="label" htmlFor="check-room-conflicts" fontSize="sm">Check room conflicts</Text></HStack>
@@ -8319,6 +8332,9 @@ const prefill = hit ? {
         semester={settingsLoad?.semester}
         attendanceStats={attendanceStatsMap}
       />
+      {isAdmin && <LockAllSchedulesModal isOpen={lockAllOpen} onClose={() => setLockAllOpen(false)}
+        schoolyear={settingsLoad.school_year} semester={settingsLoad.semester}
+        lockBatch={payload => api.lockAllSchedulesBatch(payload)} onUpdated={refreshAfterLockAll} />}
       <FacultyPrintModal
         isOpen={facultyPrintOpen}
         onClose={() => setFacultyPrintOpen(false)}
