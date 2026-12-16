@@ -6,6 +6,7 @@ import { courseLoadingTab, updateCourseLoadingRoute } from '../utils/courseLoadi
 import FacultyLoadDetails from '../components/FacultyLoadDetails';
 import FacultyPrintModal from '../components/FacultyPrintModal';
 import LockAllSchedulesModal from '../components/LockAllSchedulesModal';
+import { buildCourseLoadingCsv, courseLoadingCsvFilename, needsCourseTypeLookup } from '../utils/courseLoadingCsv';
 import {
   Box, HStack, VStack, Stack, Heading, Text, Input, IconButton, Button, Select, Divider,
   useColorModeValue, Spinner, Badge, Tag, Wrap, WrapItem, useToast, Checkbox, Switch,
@@ -14,7 +15,7 @@ import {
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalCloseButton, ModalBody, ModalFooter
 } from '@chakra-ui/react';
 import { Skeleton, SkeletonText, Fade } from '@chakra-ui/react';
-import { FiRefreshCw, FiUpload, FiSearch, FiLock, FiInfo, FiHelpCircle, FiTrash, FiUserPlus, FiPrinter, FiClock, FiChevronDown, FiShuffle, FiActivity } from 'react-icons/fi';
+import { FiRefreshCw, FiUpload, FiDownload, FiSearch, FiLock, FiInfo, FiHelpCircle, FiTrash, FiUserPlus, FiPrinter, FiClock, FiChevronDown, FiShuffle, FiActivity } from 'react-icons/fi';
 import { useDispatch, useSelector } from 'react-redux';
 import { loadBlocksThunk } from '../store/blockThunks';
 import { selectBlocks } from '../store/blockSlice';
@@ -1625,6 +1626,7 @@ export default function CourseLoading() {
   const [printingAll, setPrintingAll] = React.useState(false);
   const [facultyPrintOpen, setFacultyPrintOpen] = React.useState(false);
   const [lockAllOpen, setLockAllOpen] = React.useState(false);
+  const [exportingCsv, setExportingCsv] = React.useState(false);
   const [facultyPrintFormat, setFacultyPrintFormat] = React.useState('detailed');
   const [printAllModalOpen, setPrintAllModalOpen] = React.useState(false);
   const [printAllPreparing, setPrintAllPreparing] = React.useState(false);
@@ -1801,6 +1803,31 @@ export default function CourseLoading() {
     setFacultySchedules(previous => ({ ...previous, items: previous.items.map(item => locks.has(String(item.id))
       ? { ...item, lock: locks.get(String(item.id)) ? 'yes' : 'no', _locked: locks.get(String(item.id)), is_locked: locks.get(String(item.id)) } : item) }));
     setRows(previous => previous.map(row => locks.has(String(row._existingId)) ? { ...row, _locked: locks.get(String(row._existingId)) } : row));
+  };
+  const exportCourseLoadingCsv = async () => {
+    if (!isAdmin || exportingCsv || !settingsLoad.school_year || !settingsLoad.semester) return;
+    setExportingCsv(true);
+    try {
+      const response = await api.getAllSchedules({ schoolyear: settingsLoad.school_year, semester: settingsLoad.semester });
+      const schedules = Array.isArray(response) ? response : (response?.data || response?.items);
+      if (!Array.isArray(schedules)) throw new Error('Could not read schedule data.');
+      if (!schedules.length) { toast({ title: 'No saved schedules to export', status: 'info' }); return; }
+      let prospectusRows = [];
+      if (needsCourseTypeLookup(schedules)) {
+        const result = await api.getProspectus({});
+        prospectusRows = Array.isArray(result) ? result : (result?.data || result?.items || []);
+      }
+      const blob = new Blob([buildCourseLoadingCsv(schedules, prospectusRows)], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = courseLoadingCsvFilename(settingsLoad.school_year, settingsLoad.semester);
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast({ title: 'CSV exported', description: `${schedules.length} saved schedules exported.`, status: 'success' });
+    } catch (error) {
+      toast({ title: 'Export failed', description: error?.message || 'Could not export schedules.', status: 'error' });
+    } finally { setExportingCsv(false); }
   };
   const loadContextKeyRef = React.useRef('');
   const schoolYearOptions = React.useMemo(() => {
@@ -7155,6 +7182,7 @@ const prefill = hit ? {
             </HStack>
           </HStack>
           <HStack spacing={3} flexWrap="wrap" justify="flex-end">
+            {isAdmin && <Tooltip label="Export all saved schedules for the selected school year and semester using the required import columns."><Button size="sm" variant="outline" leftIcon={<FiDownload />} onClick={exportCourseLoadingCsv} isLoading={exportingCsv} loadingText="Exporting" isDisabled={!settingsLoad.school_year || !settingsLoad.semester}>Export CSV</Button></Tooltip>}
             {isAdmin && <Button size="sm" colorScheme="red" variant="outline" leftIcon={<FiLock />} onClick={() => setLockAllOpen(true)} isDisabled={!settingsLoad.school_year || !settingsLoad.semester}>Lock All Schedules</Button>}
             {['blocks', 'faculty', 'courses'].includes(viewMode) && (
               <Tooltip label="Optional: also check rooms shared on overlapping face-to-face days. Faculty, block and duplicate-course checks always apply.">
